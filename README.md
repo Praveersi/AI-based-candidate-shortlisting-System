@@ -1,6 +1,6 @@
 # ⚡ TalentAI — Candidate Shortlisting System
 
-AI-powered candidate shortlisting using OpenRouter GPT-3.5 Turbo + MongoDB Atlas.
+AI-powered candidate shortlisting using Google Gemini + MongoDB Atlas.
 
 ---
 
@@ -50,7 +50,8 @@ Edit `.env` and fill in:
 ```
 PORT=5000
 MONGO_URI=mongodb+srv://<user>:<pass>@cluster.mongodb.net/talentai
-OPENROUTER_API_KEY=sk-or-xxxxxxxxxxxxxxxx
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.8-flash
 ```
 
 Start the backend:
@@ -105,7 +106,8 @@ git push -u origin main
    - **Environment**: Node
 4. Add Environment Variables:
    - `MONGO_URI` → your MongoDB Atlas connection string
-   - `OPENROUTER_API_KEY` → your key
+   - `GEMINI_API_KEY` → your Google AI Studio key
+   - `GEMINI_MODEL` → `gemini-3.8-flash` (optional)
 5. Click **Deploy**
 6. Copy the backend URL e.g. `https://candidate-shortlister-api.onrender.com`
 
@@ -141,11 +143,10 @@ git push -u origin main
 
 ## 🔑 Getting API Keys
 
-### OpenRouter API Key
-1. Go to https://openrouter.ai
-2. Sign up / Log in
-3. Go to **Keys** → Create new key
-4. Copy and paste into your `.env`
+### Gemini API Key
+1. Go to [Google AI Studio](https://aistudio.google.com/app/apikey)
+2. Create a Gemini API key.
+3. Put it in `backend/.env` as `GEMINI_API_KEY`. Keep it server-side and out of source control.
 
 ### MongoDB Atlas
 1. Go to https://mongodb.com/atlas

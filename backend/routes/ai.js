@@ -2,6 +2,45 @@ const express = require("express");
 const router = express.Router();
 const fetch = require("node-fetch");
 const Candidate = require("../models/Candidate");
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+
+async function generateWithGemini(prompt, schema) {
+  const response = await fetch(GEMINI_URL, {
+    method: "POST",
+    headers: {
+      "x-goog-api-key": process.env.GEMINI_API_KEY,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: GEMINI_MODEL,
+      input: prompt,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema,
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data.error?.message || JSON.stringify(data);
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+
+  const text = (data.steps || [])
+    .filter((step) => step.type === "model_output")
+    .flatMap((step) => step.content || [])
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("\n") || data.output_text;
+
+  if (!text) throw new Error("Gemini returned no text output.");
+  return text;
+}
 
 // Helper: robustly extract JSON from AI response
 function extractJSON(text) {
@@ -23,8 +62,8 @@ router.post("/shortlist", async (req, res) => {
       return res.status(400).json({ error: "requiredSkills is required." });
     }
 
-    if (!process.env.OPENROUTER_API_KEY) {
-      return res.status(500).json({ error: "API key missing on server." });
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "Gemini API key missing on server. Set GEMINI_API_KEY in backend/.env." });
     }
 
     const candidates = await Candidate.find({
@@ -54,55 +93,53 @@ ${candidateList}
 Return ONLY raw JSON, no markdown, no extra text:
 {"rankedCandidates":[{"name":"Full Name","score":85,"explanation":"Short reason.","interviewQuestions":["Q1","Q2"]},{"name":"Other Name","score":60,"explanation":"Short reason.","interviewQuestions":[]}]}`;
 
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://candidate-shortlister.onrender.com",
-        "X-Title": "Candidate Shortlister",
-      },
-      body: JSON.stringify({
-        model: "meta-llama/llama-3-8b-instruct",
-        messages: [
-          {
-            role: "system",
-            content: "You are a JSON-only API. Return valid raw JSON only. No markdown, no explanation, no extra text outside the JSON object."
+    const rawText = await generateWithGemini(prompt, {
+      type: "object",
+      properties: {
+        rankedCandidates: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              score: { type: "number" },
+              explanation: { type: "string" },
+              interviewQuestions: { type: "array", items: { type: "string" } },
+            },
+            required: ["name", "score", "explanation", "interviewQuestions"],
           },
-          { role: "user", content: prompt }
-        ],
-        temperature: 0.2,
-      }),
+        },
+      },
+      required: ["rankedCandidates"],
     });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      return res.status(502).json({ error: "OpenRouter API error", details: errText });
-    }
-
-    const data = await response.json();
-    const rawText = data.choices[0].message.content;
 
     const parsed = extractJSON(rawText);
     if (!parsed || !parsed.rankedCandidates) {
       return res.status(500).json({ error: "AI returned invalid JSON", raw: rawText });
     }
 
+    const normalizedRequired = requiredSkills.map((skill) => skill.toLowerCase().trim());
     const enriched = parsed.rankedCandidates.map((aiResult) => {
       const match = candidates.find(
         (c) => c.name.toLowerCase() === aiResult.name.toLowerCase()
       );
+      const candidateSkills = (match?.skills || []).map((skill) => skill.toLowerCase().trim());
       return {
         ...aiResult,
         email: match?.email || "",
         skills: match?.skills || [],
         experience: match?.experience || 0,
+        matchedRequired: requiredSkills.filter((skill) => candidateSkills.includes(skill.toLowerCase().trim())),
+        missingRequired: requiredSkills.filter((skill) => !candidateSkills.includes(skill.toLowerCase().trim())),
       };
     });
 
     res.json({ total: enriched.length, results: enriched });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status === 429 ? 429 : err.status ? 502 : 500).json({
+      error: "Gemini API request failed.",
+      details: err.message,
+    });
   }
 });
 
@@ -113,6 +150,10 @@ router.post("/interview-questions", async (req, res) => {
     const candidate = await Candidate.findById(candidateId);
     if (!candidate) return res.status(404).json({ error: "Candidate not found" });
 
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "Gemini API key missing on server. Set GEMINI_API_KEY in backend/.env." });
+    }
+
     const prompt = `Generate 5 technical interview questions for:
 Name: ${candidate.name}
 Skills: ${candidate.skills.join(", ")}
@@ -122,31 +163,16 @@ Required Skills: ${(requiredSkills || []).join(", ")}
 
 Return ONLY raw JSON: {"questions":["Q1","Q2","Q3","Q4","Q5"]}`;
 
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://candidate-shortlister.onrender.com",
-        "X-Title": "Candidate Shortlister",
-      },
-      body: JSON.stringify({
-        model: "meta-llama/llama-3-8b-instruct",
-        messages: [
-          { role: "system", content: "You are a JSON-only API. Return raw JSON only." },
-          { role: "user", content: prompt }
-        ],
-        temperature: 0.5,
-      }),
+    const rawText = await generateWithGemini(prompt, {
+      type: "object",
+      properties: { questions: { type: "array", items: { type: "string" } } },
+      required: ["questions"],
     });
-
-    const data = await response.json();
-    const rawText = data.choices[0].message.content;
     const parsed = extractJSON(rawText);
     if (!parsed) return res.status(500).json({ error: "AI returned invalid JSON", raw: rawText });
     res.json({ candidate: candidate.name, ...parsed });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status === 429 ? 429 : err.status ? 502 : 500).json({ error: "Gemini API request failed.", details: err.message });
   }
 });
 

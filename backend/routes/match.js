@@ -22,8 +22,11 @@ router.post("/", async (req, res) => {
     const scored = candidates.map((candidate) => {
       const candidateSkillsNorm = candidate.skills.map(normalizeSkill);
 
-      const matchedRequired = reqSkillsNorm.filter((s) =>
-        candidateSkillsNorm.includes(s)
+      const matchedRequired = requiredSkills.filter((skill) =>
+        candidateSkillsNorm.includes(normalizeSkill(skill))
+      );
+      const missingRequired = requiredSkills.filter((skill) =>
+        !candidateSkillsNorm.includes(normalizeSkill(skill))
       );
       const matchedPreferred = prefSkillsNorm.filter((s) =>
         candidateSkillsNorm.includes(s)
@@ -53,6 +56,7 @@ router.post("/", async (req, res) => {
         matchScore: Math.round(finalScore * 100),
         matchLevel,
         matchedRequired,
+        missingRequired,
         matchedPreferred,
       };
     });

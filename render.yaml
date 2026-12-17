@@ -11,8 +11,10 @@ services:
         value: production
       - key: MONGO_URI
         sync: false   # Set manually in Render dashboard
-      - key: OPENROUTER_API_KEY
+      - key: GEMINI_API_KEY
         sync: false   # Set manually in Render dashboard
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
 
   # Frontend React App
   - type: web
